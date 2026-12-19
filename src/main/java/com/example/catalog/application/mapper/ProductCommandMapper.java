@@ -1,6 +1,7 @@
 package com.example.catalog.application.mapper;
 
 import com.example.catalog.application.command.CreateProductCommand;
+import com.example.catalog.application.command.ImportProductCommand;
 import com.example.catalog.application.command.PatchProductCommand;
 import com.example.catalog.application.command.ReplaceProductCommand;
 import com.example.catalog.domain.model.Product;
@@ -26,6 +27,12 @@ public interface ProductCommandMapper {
     @Mapping(target = "createdAt", source = "now")
     @Mapping(target = "updatedAt", source = "now")
     Product toNewProduct(CreateProductCommand command, Instant now);
+
+    /** Prodotto importato da un altro microservizio: stesse regole della creazione via API. */
+    @Mapping(target = "id", ignore = true)
+    @Mapping(target = "createdAt", source = "now")
+    @Mapping(target = "updatedAt", source = "now")
+    Product toNewProduct(ImportProductCommand command, Instant now);
 
     /** PUT: sovrascrive tutti i campi modificabili. */
     @Mapping(target = "id", ignore = true)

@@ -38,6 +38,14 @@ class HealthAndOpenApiE2ETest {
     }
 
     @Test
+    void readiness_includes_kafka() {
+        given().when().get("/q/health/ready")
+                .then()
+                .statusCode(200)
+                .body("checks.name", hasItem(containsString("Kafka")));
+    }
+
+    @Test
     void startup_is_up() {
         given().when().get("/q/health/started")
                 .then()

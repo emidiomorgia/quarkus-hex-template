@@ -10,6 +10,7 @@ import com.example.catalog.application.mapper.ProductResultMapper;
 import com.example.catalog.application.pagination.PageRequest;
 import com.example.catalog.application.pagination.PageResult;
 import com.example.catalog.application.port.in.ProductUseCase;
+import com.example.catalog.application.port.out.ProductEventPublisher;
 import com.example.catalog.application.port.out.ProductRepository;
 import com.example.catalog.application.port.out.ProductSearchCriteria;
 import com.example.catalog.application.query.GetProductByIdQuery;
@@ -29,6 +30,9 @@ import java.time.Clock;
  * Flusso: command/query  ->  port di uscita (repository)  ->  Product
  *         ->  ProductResult  ->  adapter di ingresso.
  * <p>
+ * Alla creazione pubblica l'integration event tramite {@link ProductEventPublisher}:
+ * chiamata diretta alla port, nessun domain event (livello 1).
+ * <p>
  * Dipende solo da interfacce (port) e dal modello: e' testabile senza Quarkus.
  * Le uniche annotazioni di framework sono CDI e JTA, scelta pragmatica in Quarkus.
  */
@@ -39,6 +43,7 @@ public class ProductApplicationService implements ProductUseCase {
     private final ProductRepository productRepository;
     private final ProductCommandMapper commandMapper;
     private final ProductResultMapper resultMapper;
+    private final ProductEventPublisher eventPublisher;
     private final Clock clock;
 
     // ---------------------------------------------------------------- query
@@ -66,8 +71,9 @@ public class ProductApplicationService implements ProductUseCase {
         if (productRepository.existsBySku(command.sku())) {
             throw new DuplicateSkuException(command.sku());
         }
-        Product product = commandMapper.toNewProduct(command, clock.instant());
-        return resultMapper.toResult(productRepository.save(product));
+        Product saved = productRepository.save(commandMapper.toNewProduct(command, clock.instant()));
+        eventPublisher.publishCreated(saved);
+        return resultMapper.toResult(saved);
     }
 
     @Override

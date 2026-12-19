@@ -1,6 +1,6 @@
 # catalog-hex-basic — Livello 1: Hexagonal Architecture (no DDD, no CQS)
 
-Quarkus 3.40 LTS · Java 25 · Maven · PostgreSQL · Flyway · MongoDB · OpenAPI · SmallRye Health · MapStruct · Lombok
+Quarkus 3.40 LTS · Java 25 · Maven · PostgreSQL · Flyway · MongoDB · Kafka · OpenAPI · SmallRye Health · MapStruct · Lombok
 
 Due risorse con gli stessi casi d'uso (ricerca paginata, dettaglio, POST, PUT, PATCH, DELETE) e la stessa
 struttura esagonale, ma con persistenza diversa:
@@ -13,6 +13,9 @@ struttura esagonale, ma con persistenza diversa:
 Il confronto mostra il punto dell'architettura esagonale: dominio, port, application service e adapter REST
 hanno la stessa forma; la tecnologia di persistenza è confinata nel proprio adapter di uscita.
 
+Product scambia anche **integration event** con altri microservizi via Kafka: un consumer crea prodotti a partire
+dall'evento `ProductImported` e ogni creazione di prodotto pubblica `ProductCreated` (vedi [Messaggistica Kafka](#messaggistica-kafka)).
+
 ## Struttura
 
 ```
@@ -23,15 +26,18 @@ src/main/java/com/example/catalog
 ├── application
 │   ├── port/in/ProductUseCase.java               # interfacce degli application service (driving port)
 │   ├── port/in/SupplierUseCase.java
+│   ├── port/in/ImportProductUseCase.java         # driving port per gli integration event in ingresso
 │   ├── port/out/ProductRepository.java           # interfacce della persistenza (driven port)
 │   ├── port/out/SupplierRepository.java
+│   ├── port/out/ProductEventPublisher.java       # driven port per gli integration event in uscita
 │   ├── port/out/Product|SupplierSearchCriteria.java
-│   ├── command/                                  # Create/Replace/Patch/Delete{Product,Supplier}Command
+│   ├── command/                                  # Create/Replace/Patch/Delete{Product,Supplier}Command, ImportProductCommand
 │   ├── query/                                    # Get{Product,Supplier}ByIdQuery, Search{Products,Suppliers}Query
 │   ├── dto/ProductResult.java, SupplierResult.java
 │   ├── pagination/                               # PageRequest, PageResult, SortDirection (condivisi)
 │   ├── mapper/                                   # {Product,Supplier}{Result,Command}Mapper (MapStruct)
-│   └── service/                                  # ProductApplicationService, SupplierApplicationService
+│   ├── service/                                  # ProductApplicationService, SupplierApplicationService
+│   └── handler/ProductImportedHandler.java       # implementa ImportProductUseCase
 ├── adapter
 │   ├── in/rest
 │   │   ├── ProductResource.java                  # GET, GET/{id}, POST, PUT, PATCH, DELETE
@@ -41,6 +47,14 @@ src/main/java/com/example/catalog
 │   │   ├── mapper/                               # Product/SupplierRestMapper (MapStruct)
 │   │   └── exception/RestExceptionMappers.java   # 404 / 409 / 400
 │   ├── in/health/                                # liveness e startup check
+│   ├── in/messaging/kafka
+│   │   ├── ProductImportedConsumer.java          # @Incoming: valida, mappa, chiama ImportProductUseCase
+│   │   ├── message/                              # ProductImportedMessage (contratto) + deserializer JSON
+│   │   └── mapper/ProductMessageMapper.java      # messaggio -> ImportProductCommand
+│   ├── out/messaging/kafka
+│   │   ├── KafkaProductEventPublisher.java       # implementa ProductEventPublisher, invio dopo il commit
+│   │   ├── message/ProductCreatedMessage.java    # contratto in uscita
+│   │   └── mapper/ProductCreatedMessageMapper.java
 │   └── out/persistence
 │       ├── jpa                                   # PostgreSQL
 │       │   ├── ProductPersistenceAdapter.java    # implementa ProductRepository
@@ -98,6 +112,54 @@ Risalita: Entity/Document ──► Entity/DocumentMapper ──► modello ─�
      ──► Result ──► RestMapper ──► Response ──► HTTP
 ```
 
+## Messaggistica Kafka
+
+Livello 1, quindi **niente domain event**: l'application service (o l'handler) chiama direttamente la port
+`ProductEventPublisher` dopo il salvataggio. Il core non sa nulla di Kafka: topic, formato JSON e chiavi sono
+confinati negli adapter `adapter/in/messaging/kafka` e `adapter/out/messaging/kafka`.
+
+```
+Kafka pim.product-imported.v1 ──► ProductImportedConsumer ──(validazione, ProductMessageMapper)──►
+     ImportProductCommand ──► ImportProductUseCase / ProductImportedHandler ──► ProductRepository (port)
+     ──► PostgreSQL
+                                                        └──► ProductEventPublisher (port)
+
+POST /api/v1/products ──► ProductApplicationService.create ──► ProductRepository ──► ProductEventPublisher (port)
+
+ProductEventPublisher ──► KafkaProductEventPublisher ──(dopo il commit)──► Kafka catalog.product-created.v1
+```
+
+| Canale             | Topic                          | Direzione | Chiave | Valore                                   |
+|--------------------|--------------------------------|-----------|--------|------------------------------------------|
+| `product-imported` | `pim.product-imported.v1`      | ingresso  | SKU    | `ProductImportedMessage` (JSON)          |
+| —                  | `pim.product-imported.v1.dlq`  | uscita    | SKU    | messaggi scartati + header `dead-letter-*` |
+| `product-created`  | `catalog.product-created.v1`   | uscita    | SKU    | `ProductCreatedMessage` (JSON)           |
+
+Formato (busta comune: `eventId`, `eventType`, `occurredAt`, `data`):
+
+```json
+{ "eventId": "6f1c2a4e-…", "eventType": "ProductImported", "occurredAt": "2026-12-19T10:00:00Z",
+  "data": { "sku": "SKU-1", "name": "Mouse", "description": "…", "category": "peripherals",
+            "price": 19.90, "stock": 10, "active": true } }
+```
+
+`ProductCreated` ha la stessa busta; `data` contiene `id, sku, name, description, category, price, stock, active, createdAt`.
+
+Garanzie e limiti:
+
+- **Idempotenza del consumer**: Kafka consegna almeno una volta. Se lo SKU esiste già l'handler scarta l'evento senza
+  errore, quindi una riconsegna non crea duplicati e non manda il messaggio in DLQ.
+- **Messaggi non validi**: stessi vincoli di `CreateProductRequest`. JSON malformato, vincoli violati o eccezioni
+  dell'handler provocano il nack e il messaggio va sul topic DLQ; il consumo prosegue. Un `eventType` diverso da
+  `ProductImported` viene ignorato (log).
+- **Invio dopo il commit**: `KafkaProductEventPublisher` registra una `Synchronization` JTA e invia solo con esito
+  COMMITTED; un rollback non emette nulla. Senza transazione attiva invia subito.
+- **Nessun outbox**: se il broker non è raggiungibile dopo il commit l'evento si perde (resta il log d'errore).
+  Per una garanzia at-least-once il passo successivo è il transactional outbox.
+- **Ordinamento**: chiave = SKU, quindi gli eventi dello stesso prodotto stanno nella stessa partizione.
+- Anche i prodotti creati dal consumer pubblicano `ProductCreated`: per gli altri servizi una creazione è una creazione,
+  qualunque sia l'origine.
+
 ## Endpoint
 
 | Metodo | Path                         | Esito                          |
@@ -125,14 +187,16 @@ categorie senza duplicati. In PATCH `categories`, se presente, sostituisce l'int
 Prerequisiti: JDK 25, Maven 3.9+, Docker o Podman (per Dev Services, test del repository ed e2e).
 
 ```bash
-mvn quarkus:dev                 # avvia con PostgreSQL e MongoDB in Dev Services; Swagger UI su http://localhost:8080/q/swagger-ui
+mvn quarkus:dev                 # avvia con PostgreSQL, MongoDB e Kafka in Dev Services; Swagger UI su http://localhost:8080/q/swagger-ui
 mvn test -Punit                 # solo unit test (JUnit/Mockito, nessun Docker)
 mvn test -Dgroups=database      # solo test dei repository (PostgreSQL e MongoDB via Dev Services)
 mvn test                        # tutto: unit + repository + e2e (database in container)
 mvn package -DskipTests && docker compose up -d && java -jar target/quarkus-app/quarkus-run.jar
 ```
 
-In profilo prod il datasource si configura con `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`; MongoDB con `MONGO_URL`.
+In profilo prod il datasource si configura con `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`; MongoDB con `MONGO_URL`;
+Kafka con `KAFKA_BOOTSTRAP_SERVERS`. In dev si può pubblicare un messaggio di prova sul topic in ingresso dalla Dev UI
+(`http://localhost:8080/q/dev-ui`, sezione Kafka).
 
 ## Test
 
@@ -146,6 +210,16 @@ Ogni livello di test esiste per entrambe le risorse.
 | Adapter, unit (Mockito)  | `jpa/ProductPersistenceAdapterUnitTest`      | `mongo/SupplierPersistenceAdapterUnitTest`    |
 | Adapter, integrazione    | `jpa/ProductPersistenceAdapterTest`          | `mongo/SupplierPersistenceAdapterTest`        |
 | E2E HTTP                 | `e2e/ProductResourceE2ETest`                 | `e2e/SupplierResourceE2ETest`                 |
+
+Messaggistica (solo Product):
+
+| Livello                  | Test                                                                 |
+|--------------------------|----------------------------------------------------------------------|
+| Handler                  | `application/handler/ProductImportedHandlerTest` (fake in memoria + `RecordingProductEventPublisher`) |
+| Application service      | `ProductApplicationServiceTest`: pubblica solo alla creazione riuscita |
+| Mapper messaggi          | `ProductMessageMapperTest`, `ProductCreatedMessageMapperTest`        |
+| Adapter, unit (Mockito)  | `ProductImportedConsumerUnitTest`, `KafkaProductEventPublisherUnitTest` (invio dopo commit, niente invio su rollback, chiave) |
+| E2E                      | `e2e/ProductKafkaE2ETest`: Kafka di Dev Services + `KafkaCompanion`  |
 
 - **Unit**: JUnit puro. Gli application service sono testati con un fake in memoria della port di uscita e un
   `Clock` controllabile (`MutableClock`).
@@ -161,4 +235,6 @@ Ogni livello di test esiste per entrambe le risorse.
   Hanno il tag JUnit `database` (esclusi da `-Punit`).
 - **E2E** (`e2e/`): `@QuarkusTest` + RestAssured su HTTP reale con i database veri. Coprono tutti i verbi,
   i filtri in querystring, la paginazione, gli errori 400/404/409, gli health check (readiness di entrambi i
-  database) e il documento OpenAPI.
+  database e di Kafka) e il documento OpenAPI. `ProductKafkaE2ETest` produce eventi sul topic in ingresso e legge i
+  topic in uscita e DLQ: creazione da evento, idempotenza, evento alla POST (e nessun evento sul 409), DLQ per
+  messaggi non validi e JSON malformato.

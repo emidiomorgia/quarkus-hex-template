@@ -21,7 +21,7 @@ import java.util.function.Predicate;
  * senza database e senza librerie di mocking. E' il vantaggio diretto
  * dell'aver isolato la persistenza dietro un'interfaccia.
  */
-class InMemoryProductRepository implements ProductRepository {
+public class InMemoryProductRepository implements ProductRepository {
 
     private final Map<Long, Product> store = new LinkedHashMap<>();
     private final AtomicLong sequence = new AtomicLong();
@@ -80,7 +80,7 @@ class InMemoryProductRepository implements ProductRepository {
         return store.remove(id) != null;
     }
 
-    int size() {
+    public int size() {
         return store.size();
     }
 

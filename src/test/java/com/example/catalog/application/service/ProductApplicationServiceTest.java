@@ -38,16 +38,19 @@ class ProductApplicationServiceTest {
 
     private InMemoryProductRepository repository;
     private MutableClock clock;
+    private RecordingProductEventPublisher publisher;
     private ProductApplicationService service;
 
     @BeforeEach
     void setUp() {
         repository = new InMemoryProductRepository();
         clock = new MutableClock(T0);
+        publisher = new RecordingProductEventPublisher();
         service = new ProductApplicationService(
                 repository,
                 Mappers.getMapper(ProductCommandMapper.class),
                 Mappers.getMapper(ProductResultMapper.class),
+                publisher,
                 clock);
     }
 
@@ -80,6 +83,35 @@ class ProductApplicationServiceTest {
                     () -> createSample("SKU-1", "Altro", "peripherals", "5.00", true));
             assertEquals("SKU-1", ex.getSku());
             assertEquals(1, repository.size());
+            assertEquals(1, publisher.created().size());
+        }
+
+        @Test
+        void publishes_created_event_with_persisted_product() {
+            ProductResult result = createSample("SKU-1", "Mouse", "peripherals", "19.90", true);
+
+            assertEquals(1, publisher.created().size());
+            var published = publisher.created().getFirst();
+            assertEquals(result.id(), published.getId());
+            assertEquals("SKU-1", published.getSku());
+            assertEquals(T0, published.getCreatedAt());
+        }
+    }
+
+    @Nested
+    @DisplayName("integration event")
+    class IntegrationEvent {
+
+        @Test
+        void replace_patch_and_delete_do_not_publish() {
+            Long id = createSample("SKU-1", "Mouse", "peripherals", "19.90", true).id();
+
+            service.replace(new ReplaceProductCommand(
+                    id, "SKU-1", "Mouse 2", "d", "peripherals", new BigDecimal("20.00"), 1, true));
+            service.patch(new PatchProductCommand(id, null, "Mouse 3", null, null, null, null, null));
+            service.delete(new DeleteProductCommand(id));
+
+            assertEquals(1, publisher.created().size());
         }
     }
 
