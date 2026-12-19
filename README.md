@@ -10,6 +10,10 @@ struttura esagonale, ma con persistenza diversa:
 | Product   | `/api/v1/products`  | `adapter/out/persistence/jpa` (Hibernate ORM Panache) | PostgreSQL |
 | Supplier  | `/api/v1/suppliers` | `adapter/out/persistence/mongo` (MongoDB Panache)     | MongoDB    |
 
+Un terzo use case, **Category insights** (`GET /api/v1/category-insights/{category}`), mostra la concorrenza:
+una lettura da PostgreSQL e un calcolo CPU bound partono in parallelo, vengono attesi entrambi e i risultati sono
+aggregati in un'unica risposta (vedi [Concorrenza: Category insights](#concorrenza-category-insights)).
+
 Il confronto mostra il punto dell'architettura esagonale: dominio, port, application service e adapter REST
 hanno la stessa forma; la tecnologia di persistenza è confinata nel proprio adapter di uscita.
 
@@ -27,21 +31,26 @@ src/main/java/com/example/catalog
 │   ├── port/in/ProductUseCase.java               # interfacce degli application service (driving port)
 │   ├── port/in/SupplierUseCase.java
 │   ├── port/in/ImportProductUseCase.java         # driving port per gli integration event in ingresso
+│   ├── port/in/CategoryInsightsUseCase.java      # driving port del terzo use case
 │   ├── port/out/ProductRepository.java           # interfacce della persistenza (driven port)
 │   ├── port/out/SupplierRepository.java
 │   ├── port/out/ProductEventPublisher.java       # driven port per gli integration event in uscita
+│   ├── port/out/CategoryStatisticsReader.java    # driven port in sola lettura (+ record CategoryStatistics)
 │   ├── port/out/Product|SupplierSearchCriteria.java
 │   ├── command/                                  # Create/Replace/Patch/Delete{Product,Supplier}Command, ImportProductCommand
-│   ├── query/                                    # Get{Product,Supplier}ByIdQuery, Search{Products,Suppliers}Query
-│   ├── dto/ProductResult.java, SupplierResult.java
+│   ├── query/                                    # Get{Product,Supplier}ByIdQuery, Search{Products,Suppliers}Query, GetCategoryInsightsQuery
+│   ├── dto/ProductResult.java, SupplierResult.java, CategoryInsightsResult.java
+│   ├── simulation/                               # DemandSimulator + MonteCarloDemandSimulator (calcolo CPU bound)
+│   ├── exception/InsightsTimeoutException.java   # eccezione applicativa (non di dominio) -> 503
 │   ├── pagination/                               # PageRequest, PageResult, SortDirection (condivisi)
 │   ├── mapper/                                   # {Product,Supplier}{Result,Command}Mapper (MapStruct)
-│   ├── service/                                  # ProductApplicationService, SupplierApplicationService
+│   ├── service/                                  # Product, Supplier e CategoryInsights ApplicationService
 │   └── handler/ProductImportedHandler.java       # implementa ImportProductUseCase
 ├── adapter
 │   ├── in/rest
 │   │   ├── ProductResource.java                  # GET, GET/{id}, POST, PUT, PATCH, DELETE
 │   │   ├── SupplierResource.java                 # stessi verbi
+│   │   ├── CategoryInsightsResource.java         # GET /{category}
 │   │   ├── request/                              # Create/Replace/Patch/Search…Request
 │   │   ├── response/                             # Product/SupplierResponse, PagedResponse, ErrorResponse
 │   │   ├── mapper/                               # Product/SupplierRestMapper (MapStruct)
@@ -58,6 +67,7 @@ src/main/java/com/example/catalog
 │   └── out/persistence
 │       ├── jpa                                   # PostgreSQL
 │       │   ├── ProductPersistenceAdapter.java    # implementa ProductRepository
+│       │   ├── CategoryStatisticsPersistenceAdapter.java # implementa CategoryStatisticsReader (HQL aggregata)
 │       │   ├── entity/ProductEntity.java
 │       │   ├── repository/ProductPanacheRepository.java
 │       │   └── mapper/ProductEntityMapper.java   # ProductEntity <-> Product
@@ -67,7 +77,7 @@ src/main/java/com/example/catalog
 │           ├── document/SupplierDocument.java    # documento della collection "supplier"
 │           ├── repository/SupplierPanacheRepository.java
 │           └── mapper/SupplierDocumentMapper.java # SupplierDocument <-> Supplier, ObjectId <-> String
-└── config                                        # OpenAPI definition, Clock producer
+└── config                                        # OpenAPI definition, Clock producer, ExecutorProducer
 ```
 
 ## Differenze tra i due adapter di persistenza
@@ -160,6 +170,40 @@ Garanzie e limiti:
 - Anche i prodotti creati dal consumer pubblicano `ProductCreated`: per gli altri servizi una creazione è una creazione,
   qualunque sia l'origine.
 
+## Concorrenza: Category insights
+
+`GET /api/v1/category-insights/{category}?simulations=1000000` restituisce statistiche dei prodotti della categoria
+e una stima simulata della domanda giornaliera. Le due parti sono indipendenti, quindi si calcolano in parallelo:
+
+```
+                         ┌─► db-executor  ─► CategoryStatisticsReader ─► PostgreSQL     (I/O bound)  ─┐
+CategoryInsightsResource ┤                                                                           ├─► thenCombine ─► result
+  ─► ApplicationService  └─► cpu-executor ─► MonteCarloDemandSimulator                  (CPU bound)  ─┘   (orTimeout)
+```
+
+`CategoryInsightsApplicationService` avvia i due task con `CompletableFuture.supplyAsync`, li combina con `thenCombine`
+e attende con `orTimeout(...).join()`. La risposta include i tempi (`statisticsMillis`, `simulationMillis`,
+`totalMillis`): in parallelo il totale è vicino al più lento dei due, in sequenza sarebbe la somma.
+
+Scelte:
+
+- **Due executor, iniettati come `java.util.concurrent.Executor`** (`config/ExecutorProducer`): il service non conosce
+  Quarkus e negli unit test riceve executor del JDK.
+  - `db-executor`: il `ManagedExecutor` di Quarkus (worker pool gestito, propagazione del contesto).
+  - `cpu-executor`: pool fisso di platform thread, uno per core (`cpu-worker-N`). Un calcolo lungo non sottrae thread
+    alle richieste HTTP né alle query. I virtual thread non servono per il CPU bound: non si sospendono mai su I/O.
+- **Transazione per thread**: la transazione JTA è legata al thread e non attraversa gli executor, quindi il service
+  non è `@Transactional`; l'adapter di persistenza è `@Transactional` e apre una transazione breve (con la sua sessione
+  Hibernate) sul thread del `db-executor`.
+- **Errori**: l'eccezione di un task arriva al chiamante così com'è (es. errore del database → 500); oltre
+  `catalog.insights.timeout` (default `10s`) si ottiene `InsightsTimeoutException` → **503 `INSIGHTS_TIMEOUT`**.
+- **Simulazione**: Monte Carlo con seed derivato dalla categoria (deterministica), Box-Muller, domanda lognormale con
+  stagionalità settimanale, media e deviazione standard con Welford (memoria costante). `simulations` tra 1.000 e
+  10.000.000 regola il carico CPU.
+- **Limite di `CompletableFuture`**: se un task fallisce o scade il timeout, l'altro viene cancellato, ma `cancel` non
+  interrompe il calcolo già in corso, che termina a vuoto. La structured concurrency (`StructuredTaskScope`) gestirebbe
+  fork, join e cancellazione come un'unica unità, ma in JDK 25 è ancora una preview (`--enable-preview`).
+
 ## Endpoint
 
 | Metodo | Path                         | Esito                          |
@@ -176,6 +220,7 @@ Garanzie e limiti:
 | PUT    | /api/v1/suppliers/{id}       | 200 / 400 / 404 / 409          |
 | PATCH  | /api/v1/suppliers/{id}       | 200 / 400 / 404 / 409          |
 | DELETE | /api/v1/suppliers/{id}       | 204 / 404                      |
+| GET    | /api/v1/category-insights/{category}?simulations= | 200 / 400 / 503 |
 | GET    | /q/health, /q/health/live, /q/health/ready, /q/health/started | |
 | GET    | /q/openapi, /q/swagger-ui    |                                |
 
@@ -210,6 +255,17 @@ Ogni livello di test esiste per entrambe le risorse.
 | Adapter, unit (Mockito)  | `jpa/ProductPersistenceAdapterUnitTest`      | `mongo/SupplierPersistenceAdapterUnitTest`    |
 | Adapter, integrazione    | `jpa/ProductPersistenceAdapterTest`          | `mongo/SupplierPersistenceAdapterTest`        |
 | E2E HTTP                 | `e2e/ProductResourceE2ETest`                 | `e2e/SupplierResourceE2ETest`                 |
+
+Category insights:
+
+| Livello                  | Test                                                                 |
+|--------------------------|----------------------------------------------------------------------|
+| Application service      | `CategoryInsightsApplicationServiceTest`: aggregazione, parallelismo (i due task si aspettano su un `CountDownLatch`: in sequenza il test fallirebbe), tempo totale ≈ task più lento, propagazione degli errori, timeout |
+| Simulazione              | `simulation/MonteCarloDemandSimulatorTest`: determinismo, range dei valori |
+| Mapper REST              | `CategoryInsightsRestMapperTest`                                     |
+| Adapter, unit (Mockito)  | `jpa/CategoryStatisticsPersistenceAdapterUnitTest`: HQL, parametro, conversione degli aggregati |
+| Adapter, integrazione    | `jpa/CategoryStatisticsPersistenceAdapterTest` (PostgreSQL reale)    |
+| E2E HTTP                 | `e2e/CategoryInsightsResourceE2ETest`                                |
 
 Messaggistica (solo Product):
 

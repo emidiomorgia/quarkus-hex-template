@@ -1,6 +1,7 @@
 package com.example.catalog.adapter.in.rest.exception;
 
 import com.example.catalog.adapter.in.rest.response.ErrorResponse;
+import com.example.catalog.application.exception.InsightsTimeoutException;
 import com.example.catalog.domain.exception.DuplicateSkuException;
 import com.example.catalog.domain.exception.DuplicateSupplierCodeException;
 import com.example.catalog.domain.exception.ProductNotFoundException;
@@ -38,6 +39,11 @@ public class RestExceptionMappers {
     @ServerExceptionMapper
     public RestResponse<ErrorResponse> mapDuplicateSupplierCode(DuplicateSupplierCodeException e, UriInfo uriInfo) {
         return error(Response.Status.CONFLICT, "DUPLICATE_SUPPLIER_CODE", e.getMessage(), uriInfo);
+    }
+
+    @ServerExceptionMapper
+    public RestResponse<ErrorResponse> mapInsightsTimeout(InsightsTimeoutException e, UriInfo uriInfo) {
+        return error(Response.Status.SERVICE_UNAVAILABLE, "INSIGHTS_TIMEOUT", e.getMessage(), uriInfo);
     }
 
     @ServerExceptionMapper

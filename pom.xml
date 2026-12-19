@@ -78,6 +78,12 @@
             <artifactId>quarkus-messaging-kafka</artifactId>
         </dependency>
 
+        <!-- ManagedExecutor: pool gestito da Quarkus per i task paralleli (use case Category insights) -->
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-smallrye-context-propagation</artifactId>
+        </dependency>
+
         <!-- Migrazioni DB -->
         <dependency>
             <groupId>io.quarkus</groupId>

@@ -63,6 +63,7 @@ class HealthAndOpenApiE2ETest {
                 .body("paths", org.hamcrest.Matchers.hasKey("/api/v1/products"))
                 .body("paths", org.hamcrest.Matchers.hasKey("/api/v1/products/{id}"))
                 .body("paths", org.hamcrest.Matchers.hasKey("/api/v1/suppliers"))
-                .body("paths", org.hamcrest.Matchers.hasKey("/api/v1/suppliers/{id}"));
+                .body("paths", org.hamcrest.Matchers.hasKey("/api/v1/suppliers/{id}"))
+                .body("paths", org.hamcrest.Matchers.hasKey("/api/v1/category-insights/{category}"));
     }
 }
