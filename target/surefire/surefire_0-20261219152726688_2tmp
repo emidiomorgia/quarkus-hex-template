@@ -1,0 +1,6 @@
+#surefire_0
+#Sat Dec 19 15:27:26 CET 2026
+basedir=/home/emidio/projects/quarkus-hex-template
+java.util.logging.manager=org.jboss.logmanager.LogManager
+localRepository=/home/emidio/.m2/repository
+maven.home=/home/emidio/.local/share/mise/installs/maven/latest/apache-maven-3.10.3
