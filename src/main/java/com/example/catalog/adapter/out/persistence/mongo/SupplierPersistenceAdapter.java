@@ -5,7 +5,6 @@ import com.example.catalog.adapter.out.persistence.mongo.mapper.SupplierDocument
 import com.example.catalog.adapter.out.persistence.mongo.repository.SupplierPanacheRepository;
 import com.example.catalog.application.pagination.PageRequest;
 import com.example.catalog.application.pagination.PageResult;
-import com.example.catalog.application.pagination.SortDirection;
 import com.example.catalog.application.port.out.SupplierRepository;
 import com.example.catalog.application.port.out.SupplierSearchCriteria;
 import com.example.catalog.domain.exception.DuplicateSupplierCodeException;
@@ -14,7 +13,6 @@ import com.example.catalog.domain.model.Supplier;
 import com.mongodb.ErrorCategory;
 import com.mongodb.MongoWriteException;
 import com.mongodb.client.model.Filters;
-import com.mongodb.client.model.Sorts;
 import io.quarkus.mongodb.panache.PanacheQuery;
 import io.quarkus.panache.common.Page;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -22,11 +20,8 @@ import lombok.RequiredArgsConstructor;
 import org.bson.conversions.Bson;
 import org.bson.types.ObjectId;
 
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.regex.Pattern;
 
 /**
  * Adapter di uscita (driven adapter): implementa la port {@link SupplierRepository}
@@ -37,12 +32,6 @@ import java.util.regex.Pattern;
 @ApplicationScoped
 @RequiredArgsConstructor
 public class SupplierPersistenceAdapter implements SupplierRepository {
-
-    /** Whitelist campo logico -> campo del documento. */
-    private static final Map<String, String> SORTABLE_FIELDS = Map.of(
-            "name", "name",
-            "code", "code",
-            "createdAt", "createdAt");
 
     private final SupplierPanacheRepository panacheRepository;
     private final SupplierDocumentMapper mapper;
@@ -107,36 +96,15 @@ public class SupplierPersistenceAdapter implements SupplierRepository {
 
     // -------------------------------------------------------------- support
 
-    /** Un id che non e' un ObjectId valido non puo' esistere: equivale a "non trovato". */
     private static Optional<ObjectId> toObjectId(String id) {
-        return id != null && ObjectId.isValid(id) ? Optional.of(new ObjectId(id)) : Optional.empty();
+        return SupplierQueries.toObjectId(id);
     }
 
     static Bson toFilter(SupplierSearchCriteria criteria) {
-        List<Bson> filters = new ArrayList<>();
-        if (criteria.name() != null) {
-            // Pattern.quote: l'input dell'utente non viene interpretato come regex
-            filters.add(Filters.regex("name", Pattern.quote(criteria.name()), "i"));
-        }
-        if (criteria.country() != null) {
-            filters.add(Filters.eq("country", criteria.country()));
-        }
-        if (criteria.category() != null) {
-            // su un campo array, eq significa "l'array contiene il valore"
-            filters.add(Filters.eq("categories", criteria.category()));
-        }
-        if (criteria.active() != null) {
-            filters.add(Filters.eq("active", criteria.active()));
-        }
-        return filters.isEmpty() ? Filters.empty() : Filters.and(filters);
+        return SupplierQueries.toFilter(criteria);
     }
 
     static Bson toSort(PageRequest pageRequest) {
-        String field = SORTABLE_FIELDS.getOrDefault(pageRequest.sortBy(), "_id");
-        Bson primary = pageRequest.direction() == SortDirection.DESC
-                ? Sorts.descending(field)
-                : Sorts.ascending(field);
-        // _id come secondo criterio rende la paginazione deterministica
-        return Sorts.orderBy(primary, Sorts.ascending("_id"));
+        return SupplierQueries.toSort(pageRequest);
     }
 }

@@ -1,6 +1,6 @@
 # catalog-hex-basic — Livello 1: Hexagonal Architecture (no DDD, no CQS)
 
-Quarkus 3.40 LTS · Java 25 · Maven · PostgreSQL · Flyway · MongoDB · Kafka · OpenAPI · SmallRye Health · MapStruct · Lombok
+Quarkus 3.40 LTS · Java 25 · Maven · PostgreSQL · Flyway · MongoDB · Kafka · Hibernate Reactive · Mutiny · OpenAPI · SmallRye Health · MapStruct · Lombok
 
 Due risorse con gli stessi casi d'uso (ricerca paginata, dettaglio, POST, PUT, PATCH, DELETE) e la stessa
 struttura esagonale, ma con persistenza diversa:
@@ -16,6 +16,11 @@ aggregati in un'unica risposta (vedi [Concorrenza: Category insights](#concorren
 
 Il confronto mostra il punto dell'architettura esagonale: dominio, port, application service e adapter REST
 hanno la stessa forma; la tecnologia di persistenza è confinata nel proprio adapter di uscita.
+
+Ogni scenario esiste in due versioni, su controller dedicati: **bloccante** (`/api/v1/...`, Hibernate ORM, JDBC,
+worker thread) e **reattiva** (`/api/v1/reactive/...`, Hibernate Reactive, MongoDB reattivo, `Uni`/`Multi`, event
+loop). Le due versioni condividono dominio, command/query/result, request/response, mapper e dati (stessa tabella,
+stessa collection); cambiano solo port, service e adapter (vedi [Stack reattivo](#stack-reattivo)).
 
 Product scambia anche **integration event** con altri microservizi via Kafka: un consumer crea prodotti a partire
 dall'evento `ProductImported` e ogni creazione di prodotto pubblica `ProductCreated` (vedi [Messaggistica Kafka](#messaggistica-kafka)).
@@ -45,7 +50,10 @@ src/main/java/com/example/catalog
 │   ├── pagination/                               # PageRequest, PageResult, SortDirection (condivisi)
 │   ├── mapper/                                   # {Product,Supplier}{Result,Command}Mapper (MapStruct)
 │   ├── service/                                  # Product, Supplier e CategoryInsights ApplicationService
-│   └── handler/ProductImportedHandler.java       # implementa ImportProductUseCase
+│   ├── handler/ProductImportedHandler.java       # implementa ImportProductUseCase
+│   ├── port/in/reactive/, port/out/reactive/     # port reattive: Uni/Multi, ReactiveTransactions
+│   ├── service/reactive/                         # Reactive{Product,Supplier,CategoryInsights}ApplicationService
+│   └── handler/reactive/                         # ReactiveProductImportedHandler
 ├── adapter
 │   ├── in/rest
 │   │   ├── ProductResource.java                  # GET, GET/{id}, POST, PUT, PATCH, DELETE
@@ -54,26 +62,34 @@ src/main/java/com/example/catalog
 │   │   ├── request/                              # Create/Replace/Patch/Search…Request
 │   │   ├── response/                             # Product/SupplierResponse, PagedResponse, ErrorResponse
 │   │   ├── mapper/                               # Product/SupplierRestMapper (MapStruct)
-│   │   └── exception/RestExceptionMappers.java   # 404 / 409 / 400
+│   │   ├── exception/RestExceptionMappers.java   # 404 / 409 / 400 / 503 (anche per i Uni falliti)
+│   │   └── reactive/                             # Reactive{Product,Supplier,CategoryInsights}Resource (/api/v1/reactive)
 │   ├── in/health/                                # liveness e startup check
 │   ├── in/messaging/kafka
 │   │   ├── ProductImportedConsumer.java          # @Incoming: valida, mappa, chiama ImportProductUseCase
 │   │   ├── message/                              # ProductImportedMessage (contratto) + deserializer JSON
-│   │   └── mapper/ProductMessageMapper.java      # messaggio -> ImportProductCommand
+│   │   ├── mapper/ProductMessageMapper.java      # messaggio -> ImportProductCommand
+│   │   └── reactive/ReactiveProductImportedConsumer.java # @Incoming con Uni<Void>, topic dedicato
 │   ├── out/messaging/kafka
 │   │   ├── KafkaProductEventPublisher.java       # implementa ProductEventPublisher, invio dopo il commit
 │   │   ├── message/ProductCreatedMessage.java    # contratto in uscita
-│   │   └── mapper/ProductCreatedMessageMapper.java
+│   │   ├── mapper/ProductCreatedMessageMapper.java
+│   │   └── reactive/ReactiveKafkaProductEventPublisher.java # MutinyEmitter, topic dedicato
 │   └── out/persistence
 │       ├── jpa                                   # PostgreSQL
 │       │   ├── ProductPersistenceAdapter.java    # implementa ProductRepository
 │       │   ├── CategoryStatisticsPersistenceAdapter.java # implementa CategoryStatisticsReader (HQL aggregata)
-│       │   ├── entity/ProductEntity.java
+│       │   ├── ProductQueries.java, CategoryStatisticsQuery.java # HQL condivisa da bloccante e reattivo
+│       │   ├── reactive/                         # Hibernate Reactive: ReactiveProduct/ReactiveCategoryStatistics
+│       │   │                                     #   PersistenceAdapter, PanacheReactiveTransactions, repository/
+│       │   ├── entity/ProductEntity.java         # unica entity, usata da ORM e da Reactive
 │       │   ├── repository/ProductPanacheRepository.java
 │       │   └── mapper/ProductEntityMapper.java   # ProductEntity <-> Product
 │       └── mongo                                 # MongoDB
 │           ├── SupplierPersistenceAdapter.java   # implementa SupplierRepository
 │           ├── SupplierIndexInitializer.java     # indici (unique su code) creati all'avvio
+│           ├── SupplierQueries.java              # filtri/ordinamenti BSON condivisi da bloccante e reattivo
+│           ├── reactive/                         # ReactiveSupplierPersistenceAdapter, repository/ reattivo
 │           ├── document/SupplierDocument.java    # documento della collection "supplier"
 │           ├── repository/SupplierPanacheRepository.java
 │           └── mapper/SupplierDocumentMapper.java # SupplierDocument <-> Supplier, ObjectId <-> String
@@ -204,6 +220,50 @@ Scelte:
   interrompe il calcolo già in corso, che termina a vuoto. La structured concurrency (`StructuredTaskScope`) gestirebbe
   fork, join e cancellazione come un'unica unità, ma in JDK 25 è ancora una preview (`--enable-preview`).
 
+## Stack reattivo
+
+Stessi scenari, stesse regole, stesse risposte HTTP: cambia il modello di esecuzione.
+
+| Aspetto                 | Bloccante (`/api/v1/...`)                          | Reattivo (`/api/v1/reactive/...`)                          |
+|-------------------------|----------------------------------------------------|------------------------------------------------------------|
+| Thread                  | worker thread, uno per richiesta, bloccato sull'I/O | event loop: non si blocca mai, l'I/O libera il thread       |
+| Tipi di ritorno         | valori                                             | `Uni<T>` (0..1 valore o fallimento), `Multi<T>` (flusso)    |
+| PostgreSQL              | Hibernate ORM Panache su JDBC                      | Hibernate Reactive Panache su vertx-pg-client               |
+| MongoDB                 | MongoDB Panache                                    | `ReactivePanacheMongoRepository`                           |
+| Transazione             | `@Transactional` (JTA, legata al thread)            | port `ReactiveTransactions` → `Panache.withTransaction`     |
+| Sessione per le letture | implicita                                          | `@WithSession` sull'adapter                                |
+| Evento dopo il commit   | `Synchronization` JTA nel publisher                | `.call(publisher::publishCreated)` dopo il Uni della transazione |
+| Kafka consumer          | `void` + `@Blocking`                               | `Uni<Void>`, senza `@Blocking`                             |
+| Kafka producer          | `Emitter` (fire and forget)                        | `MutinyEmitter`, il Uni si completa all'ack del broker     |
+| Parallelo (insights)    | `CompletableFuture` + 2 executor + `join()`         | `Uni.combine()`; solo la CPU su `runSubscriptionOn(cpu-executor)` |
+| Stream                  | —                                                  | `GET .../stream` in NDJSON (`Multi`)                       |
+
+Punti da sapere:
+
+- **Lazy**: un `Uni` non fa nulla finché qualcuno non si sottoscrive. Nei controller lo fa Quarkus quando il metodo
+  restituisce il Uni; nei test si usa `await()` o `UniAssertSubscriber`, mai nel codice applicativo.
+- **Composizione**: `map` trasforma, `chain` concatena un passo asincrono, `call` esegue un passo asincrono e mantiene
+  il valore, `invoke` un effetto sincrono. Un'eccezione lanciata in un passo diventa il fallimento del Uni e arriva
+  agli stessi `RestExceptionMappers` dello stack bloccante (404/409/503).
+- **Transazione come port**: il service reattivo racchiude le scritture in `ReactiveTransactions.inTransaction(...)`.
+  Il Uni restituito si completa solo dopo il commit, quindi ciò che viene concatenato dopo (la pubblicazione su
+  Kafka) avviene a transazione confermata, senza callback JTA.
+- **Una sessione Hibernate Reactive non ammette operazioni concorrenti**: nella ricerca lista e conteggio sono
+  concatenati (`chain`). Con MongoDB reattivo invece partono in parallelo (`Uni.combine()`).
+- **Streaming**: MongoDB emette i documenti dal cursore man mano (streaming vero con backpressure). Hibernate Reactive
+  non ha cursori: lo stream dei prodotti carica la lista e la emette come `Multi` (API a flusso, memoria no).
+- **`@Blocking` e `runSubscriptionOn`**: sull'event loop non si può bloccare. Se un endpoint reattivo deve chiamare
+  codice bloccante, `@Blocking` sposta *l'intero metodo* su un worker thread. Qui non serve mai: tutto l'I/O è non
+  bloccante e l'unico lavoro pesante, la simulazione CPU degli insights, viene spostato *da solo* sul pool CPU con
+  `runSubscriptionOn(cpu-executor)`, mentre la query resta sull'event loop. Lo stack bloccante usa invece `@Blocking`
+  sul consumer Kafka, perché lì JDBC e JTA bloccano.
+- **ORM e Reactive nella stessa app** (Quarkus ≥ 3.24): stessa entity `ProductEntity`, due persistence unit con
+  contesti separati. Mai usarli entrambi nello stesso metodo. Flyway resta su JDBC; in prod il driver reattivo si
+  configura con `DB_REACTIVE_URL`.
+- **Kafka**: topic dedicati (`pim.product-imported.reactive.v1` con DLQ, `catalog.product-created.reactive.v1`), così
+  i due consumer non si contendono gli stessi messaggi. Stesso formato, stesse garanzie (idempotenza su SKU, DLQ,
+  evento perso se il broker è giù dopo il commit).
+
 ## Endpoint
 
 | Metodo | Path                         | Esito                          |
@@ -221,6 +281,11 @@ Scelte:
 | PATCH  | /api/v1/suppliers/{id}       | 200 / 400 / 404 / 409          |
 | DELETE | /api/v1/suppliers/{id}       | 204 / 404                      |
 | GET    | /api/v1/category-insights/{category}?simulations= | 200 / 400 / 503 |
+| *      | /api/v1/reactive/products, /api/v1/reactive/products/{id} | stessi verbi ed esiti di /api/v1/products |
+| GET    | /api/v1/reactive/products/stream?…  (NDJSON)  | 200 / 400 (filtri e ordinamento, senza paginazione) |
+| *      | /api/v1/reactive/suppliers, /api/v1/reactive/suppliers/{id} | stessi verbi ed esiti di /api/v1/suppliers |
+| GET    | /api/v1/reactive/suppliers/stream?… (NDJSON)  | 200 / 400                      |
+| GET    | /api/v1/reactive/category-insights/{category}?simulations= | 200 / 400 / 503 |
 | GET    | /q/health, /q/health/live, /q/health/ready, /q/health/started | |
 | GET    | /q/openapi, /q/swagger-ui    |                                |
 
@@ -239,7 +304,8 @@ mvn test                        # tutto: unit + repository + e2e (database in co
 mvn package -DskipTests && docker compose up -d && java -jar target/quarkus-app/quarkus-run.jar
 ```
 
-In profilo prod il datasource si configura con `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`; MongoDB con `MONGO_URL`;
+In profilo prod il datasource si configura con `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` (e `DB_REACTIVE_URL` per lo stack
+reattivo, es. `postgresql://localhost:5432/catalog`); MongoDB con `MONGO_URL`;
 Kafka con `KAFKA_BOOTSTRAP_SERVERS`. In dev si può pubblicare un messaggio di prova sul topic in ingresso dalla Dev UI
 (`http://localhost:8080/q/dev-ui`, sezione Kafka).
 
@@ -255,6 +321,17 @@ Ogni livello di test esiste per entrambe le risorse.
 | Adapter, unit (Mockito)  | `jpa/ProductPersistenceAdapterUnitTest`      | `mongo/SupplierPersistenceAdapterUnitTest`    |
 | Adapter, integrazione    | `jpa/ProductPersistenceAdapterTest`          | `mongo/SupplierPersistenceAdapterTest`        |
 | E2E HTTP                 | `e2e/ProductResourceE2ETest`                 | `e2e/SupplierResourceE2ETest`                 |
+
+Stack reattivo (stessa piramide; i fake reattivi delegano a quelli in memoria e restituiscono Uni/Multi):
+
+| Livello                  | Test                                                                 |
+|--------------------------|----------------------------------------------------------------------|
+| Application service      | `service/reactive/Reactive{Product,Supplier}ApplicationServiceTest` (stessi casi dei bloccanti, più laziness, ordine commit → publish, rollback senza evento, stream), `ReactiveCategoryInsightsApplicationServiceTest` (parallelismo, simulazione sul pool CPU, errori, timeout) |
+| Handler                  | `handler/reactive/ReactiveProductImportedHandlerTest`                |
+| Query condivise          | `jpa/ProductQueriesTest`, `mongo/SupplierQueriesTest`                |
+| Adapter, unit (Mockito)  | `Reactive{Product,Supplier}PersistenceAdapterUnitTest`, `ReactiveProductImportedConsumerUnitTest`, `ReactiveKafkaProductEventPublisherUnitTest` |
+| Adapter, integrazione    | `jpa/reactive/Reactive{Product,CategoryStatistics}PersistenceAdapterTest` (`@RunOnVertxContext` + `TransactionalUniAsserter`), `mongo/reactive/ReactiveSupplierPersistenceAdapterTest` |
+| E2E                      | `Reactive{Product,Supplier}ResourceE2ETest` (gli stessi test dei bloccanti con `BASE` reattivo, più stream NDJSON e lettura incrociata tra i due stack), `ReactiveProductKafkaE2ETest`, `ReactiveCategoryInsightsResourceE2ETest` |
 
 Category insights:
 

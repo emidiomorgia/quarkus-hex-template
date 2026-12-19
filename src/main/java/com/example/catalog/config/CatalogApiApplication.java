@@ -14,11 +14,15 @@ import org.eclipse.microprofile.openapi.annotations.tags.Tag;
                 title = "Catalog API",
                 version = "1.0.0",
                 description = "Esempio livello 1: Hexagonal Architecture senza DDD e senza CQS. "
-                        + "Prodotti su PostgreSQL, fornitori su MongoDB, insight di categoria calcolati in parallelo.",
+                        + "Prodotti su PostgreSQL, fornitori su MongoDB, insight di categoria calcolati in parallelo. "
+                        + "Ogni risorsa esiste in versione bloccante (/api/v1/...) e reattiva (/api/v1/reactive/...).",
                 contact = @Contact(name = "Team Catalog", email = "team@example.com")),
         tags = {
                 @Tag(name = "Products", description = "Gestione del catalogo prodotti"),
                 @Tag(name = "Suppliers", description = "Gestione dei fornitori"),
-                @Tag(name = "Category insights", description = "Statistiche e simulazione della domanda per categoria")})
+                @Tag(name = "Category insights", description = "Statistiche e simulazione della domanda per categoria"),
+                @Tag(name = "Products (reactive)", description = "Catalogo prodotti con Hibernate Reactive e Mutiny"),
+                @Tag(name = "Suppliers (reactive)", description = "Fornitori con MongoDB Panache reattivo e Mutiny"),
+                @Tag(name = "Category insights (reactive)", description = "Statistiche e simulazione con Uni.combine()")})
 public class CatalogApiApplication extends Application {
 }

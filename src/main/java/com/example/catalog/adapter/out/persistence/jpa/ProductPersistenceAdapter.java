@@ -5,7 +5,6 @@ import com.example.catalog.adapter.out.persistence.jpa.mapper.ProductEntityMappe
 import com.example.catalog.adapter.out.persistence.jpa.repository.ProductPanacheRepository;
 import com.example.catalog.application.pagination.PageRequest;
 import com.example.catalog.application.pagination.PageResult;
-import com.example.catalog.application.pagination.SortDirection;
 import com.example.catalog.application.port.out.ProductRepository;
 import com.example.catalog.application.port.out.ProductSearchCriteria;
 import com.example.catalog.domain.exception.ProductNotFoundException;
@@ -16,11 +15,7 @@ import io.quarkus.panache.common.Sort;
 import jakarta.enterprise.context.ApplicationScoped;
 import lombok.RequiredArgsConstructor;
 
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -28,51 +23,22 @@ import java.util.Optional;
  * con Hibernate ORM Panache su PostgreSQL.
  * <p>
  * Flusso di risalita: ProductEntity  ->  ProductEntityMapper  ->  Product  ->  application service.
+ * Filtro e ordinamento della ricerca sono in {@link ProductQueries}, condivisi con l'adapter reattivo.
  */
 @ApplicationScoped
 @RequiredArgsConstructor
 public class ProductPersistenceAdapter implements ProductRepository {
-
-    /** Whitelist campo logico -> attributo JPA, evita injection nell'ORDER BY. */
-    private static final Map<String, String> SORTABLE_FIELDS = Map.of(
-            "name", "name",
-            "price", "price",
-            "sku", "sku",
-            "createdAt", "createdAt");
 
     private final ProductPanacheRepository panacheRepository;
     private final ProductEntityMapper mapper;
 
     @Override
     public PageResult<Product> search(ProductSearchCriteria criteria, PageRequest pageRequest) {
-        List<String> conditions = new ArrayList<>();
-        Map<String, Object> params = new HashMap<>();
-
-        if (criteria.name() != null) {
-            conditions.add("lower(name) like :name");
-            params.put("name", "%" + criteria.name().toLowerCase(Locale.ROOT) + "%");
-        }
-        if (criteria.category() != null) {
-            conditions.add("lower(category) = :category");
-            params.put("category", criteria.category().toLowerCase(Locale.ROOT));
-        }
-        if (criteria.minPrice() != null) {
-            conditions.add("price >= :minPrice");
-            params.put("minPrice", criteria.minPrice());
-        }
-        if (criteria.maxPrice() != null) {
-            conditions.add("price <= :maxPrice");
-            params.put("maxPrice", criteria.maxPrice());
-        }
-        if (criteria.active() != null) {
-            conditions.add("active = :active");
-            params.put("active", criteria.active());
-        }
-
-        Sort sort = toSort(pageRequest);
-        PanacheQuery<ProductEntity> query = conditions.isEmpty()
+        ProductQueries.Where where = ProductQueries.where(criteria);
+        Sort sort = ProductQueries.sort(pageRequest);
+        PanacheQuery<ProductEntity> query = where.isEmpty()
                 ? panacheRepository.findAll(sort)
-                : panacheRepository.find(String.join(" and ", conditions), sort, params);
+                : panacheRepository.find(where.hql(), sort, where.params());
 
         List<Product> content = query
                 .page(Page.of(pageRequest.page(), pageRequest.size()))
@@ -117,12 +83,4 @@ public class ProductPersistenceAdapter implements ProductRepository {
         return panacheRepository.deleteById(id);
     }
 
-    private static Sort toSort(PageRequest pageRequest) {
-        String field = SORTABLE_FIELDS.getOrDefault(pageRequest.sortBy(), "id");
-        Sort.Direction direction = pageRequest.direction() == SortDirection.DESC
-                ? Sort.Direction.Descending
-                : Sort.Direction.Ascending;
-        // "id" come secondo criterio rende la paginazione deterministica
-        return Sort.by(field, direction).and("id", Sort.Direction.Ascending);
-    }
 }

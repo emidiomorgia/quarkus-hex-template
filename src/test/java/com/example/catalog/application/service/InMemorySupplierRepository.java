@@ -21,7 +21,7 @@ import java.util.function.Predicate;
  * Fake della port di uscita dei fornitori: l'application service si testa senza
  * MongoDB, esattamente come per i prodotti. Gli id sono stringhe opache ("s1", "s2"...).
  */
-class InMemorySupplierRepository implements SupplierRepository {
+public class InMemorySupplierRepository implements SupplierRepository {
 
     private final Map<String, Supplier> store = new LinkedHashMap<>();
     private final AtomicLong sequence = new AtomicLong();
@@ -78,7 +78,7 @@ class InMemorySupplierRepository implements SupplierRepository {
         return store.remove(id) != null;
     }
 
-    int size() {
+    public int size() {
         return store.size();
     }
 

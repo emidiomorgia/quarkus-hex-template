@@ -66,7 +66,18 @@
             <artifactId>quarkus-jdbc-postgresql</artifactId>
         </dependency>
 
-        <!-- Persistenza documentale: MongoDB con Panache (risorsa Supplier) -->
+        <!-- Stack reattivo: Hibernate Reactive con Panache sul driver non bloccante vertx-pg-client.
+             Convive con Hibernate ORM (Quarkus >= 3.24): stesse entity, contesti di persistenza separati. -->
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-hibernate-reactive-panache</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-reactive-pg-client</artifactId>
+        </dependency>
+
+        <!-- Persistenza documentale: MongoDB con Panache (risorsa Supplier, API bloccante e reattiva) -->
         <dependency>
             <groupId>io.quarkus</groupId>
             <artifactId>quarkus-mongodb-panache</artifactId>
@@ -133,6 +144,12 @@
         <dependency>
             <groupId>io.rest-assured</groupId>
             <artifactId>rest-assured</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- @RunOnVertxContext, UniAsserter, @TestReactiveTransaction per i test di Hibernate Reactive -->
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-test-hibernate-reactive-panache</artifactId>
             <scope>test</scope>
         </dependency>
         <!-- Producer/consumer di test verso il Kafka di Dev Services -->
