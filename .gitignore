@@ -25,3 +25,12 @@ replay_pid*
 
 # Maven build output
 target/
+
+# Frontend (Node)
+node_modules/
+dist/
+.angular/
+.next/
+coverage/
+npm-debug.log*
+.env.local

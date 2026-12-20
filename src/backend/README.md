@@ -295,19 +295,30 @@ categorie senza duplicati. In PATCH `categories`, se presente, sostituisce l'int
 ## Comandi
 
 Prerequisiti: JDK 25, Maven 3.9+, Docker o Podman (per Dev Services, test del repository ed e2e).
+Tutti i comandi vanno eseguiti dalla cartella `src/backend`.
 
 ```bash
 mvn quarkus:dev                 # avvia con PostgreSQL, MongoDB e Kafka in Dev Services; Swagger UI su http://localhost:8080/q/swagger-ui
+docker compose -f docker-compose.dev-runtime.yml up -d && mvn quarkus:dev -Dquarkus.profile=dev-runtime   # dev con le dipendenze del compose
 mvn test -Punit                 # solo unit test (JUnit/Mockito, nessun Docker)
 mvn test -Dgroups=database      # solo test dei repository (PostgreSQL e MongoDB via Dev Services)
 mvn test                        # tutto: unit + repository + e2e (database in container)
-mvn package -DskipTests && docker compose up -d && java -jar target/quarkus-app/quarkus-run.jar
+mvn package -DskipTests && docker compose -f docker-compose.dev-runtime.yml up -d && java -jar target/quarkus-app/quarkus-run.jar
+docker build -t catalog-backend .   # immagine JVM (Dockerfile multi-stage); stack completo: docker compose up dalla root
 ```
 
 In profilo prod il datasource si configura con `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` (e `DB_REACTIVE_URL` per lo stack
 reattivo, es. `postgresql://localhost:5432/catalog`); MongoDB con `MONGO_URL`;
 Kafka con `KAFKA_BOOTSTRAP_SERVERS`. In dev si può pubblicare un messaggio di prova sul topic in ingresso dalla Dev UI
 (`http://localhost:8080/q/dev-ui`, sezione Kafka).
+
+Per sviluppare contro dipendenze persistenti (dati che sopravvivono ai riavvii di Quarkus, Kafka consultabile da Redpanda Console) si avvia
+`docker-compose.dev-runtime.yml` e si lancia `mvn quarkus:dev -Dquarkus.profile=dev-runtime`: il profilo eredita da `dev`, disattiva i
+Dev Services e si collega alle porte pubblicate dal compose (5432, 27017, 9092), sovrascrivibili con le stesse
+variabili d'ambiente del profilo prod.
+
+Con `docker compose -f docker-compose.dev-runtime.yml up -d` parte anche Redpanda Console, una UI per consultare topic, messaggi e consumer group di Kafka,
+su `http://localhost:8081`.
 
 ## Test
 

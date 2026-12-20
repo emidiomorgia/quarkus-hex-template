@@ -1,0 +1,45 @@
+# Stack completo: frontend (src/frontend/Dockerfile), backend Quarkus (src/backend/Dockerfile) + dipendenze di runtime.
+#   docker compose up -d --build
+# Frontend su http://localhost:3000, backend su http://localhost:8080 (Swagger UI: /q/swagger-ui),
+# Redpanda Console su http://localhost:8081.
+# Le dipendenze (PostgreSQL, MongoDB, Kafka, Redpanda Console) sono definite una sola volta nel compose del
+# backend e incluse qui; stesso nome di progetto, quindi i container sono condivisi tra i due compose.
+name: catalog
+
+include:
+  - src/backend/docker-compose.dev-runtime.yml
+
+services:
+  backend:
+    build: src/backend
+    image: catalog-backend:latest
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/catalog
+      DB_REACTIVE_URL: postgresql://postgres:5432/catalog
+      DB_USERNAME: catalog
+      DB_PASSWORD: catalog
+      MONGO_URL: mongodb://mongo:27017
+      # Listener interno di Kafka, raggiungibile dagli altri container
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  frontend:
+    build: src/frontend
+    image: catalog-frontend:latest
+    environment:
+      # URL usati dal browser (non dal container), scritti in config.js all'avvio.
+      # Se cambi la porta del frontend aggiorna anche CORS_ORIGINS del backend.
+      API_BASE_URL: http://localhost:8080
+      REDPANDA_CONSOLE_URL: http://localhost:8081
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
