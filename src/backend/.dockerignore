@@ -1,6 +1,5 @@
 target/
 *.md
-docker-compose*.yml
 Dockerfile
 .dockerignore
 .idea/

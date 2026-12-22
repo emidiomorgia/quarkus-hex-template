@@ -2,12 +2,12 @@
 #   docker compose up -d --build
 # Frontend su http://localhost:3000, backend su http://localhost:8080 (Swagger UI: /q/swagger-ui),
 # Redpanda Console su http://localhost:8081.
-# Le dipendenze (PostgreSQL, MongoDB, Kafka, Redpanda Console) sono definite una sola volta nel compose del
-# backend e incluse qui; stesso nome di progetto, quindi i container sono condivisi tra i due compose.
+# Le dipendenze (PostgreSQL, MongoDB, Kafka, Redpanda Console) sono definite una sola volta in
+# docker-compose.dev-runtime.yml e incluse qui; stesso nome di progetto, quindi i container sono condivisi tra i due compose.
 name: catalog
 
 include:
-  - src/backend/docker-compose.dev-runtime.yml
+  - docker-compose.dev-runtime.yml
 
 services:
   backend:

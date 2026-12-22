@@ -31,7 +31,7 @@ Il frontend in dev richiede il backend su http://localhost:8080. Dalla root del 
 [README della root](../../README.md#2-sviluppo-del-frontend)):
 
 ```bash
-docker compose -f src/backend/docker-compose.dev-runtime.yml up -d --wait   # PostgreSQL, MongoDB, Kafka
+docker compose -f docker-compose.dev-runtime.yml up -d --wait               # PostgreSQL, MongoDB, Kafka
 (cd src/backend && mvn quarkus:dev -Dquarkus.profile=dev-runtime)            # backend, in un altro terminale
 ```
 

@@ -4,12 +4,12 @@ Monorepo con backend e frontend dell'applicazione catalogo.
 
 ```
 .
-├── docker-compose.yml   # stack completo: frontend + backend + PostgreSQL, MongoDB, Kafka, Redpanda Console
+├── docker-compose.dev-runtime.yml   # solo dipendenze: PostgreSQL, MongoDB, Kafka, Redpanda Console
+├── docker-compose.yml               # stack completo: dipendenze + immagini di backend e frontend
 ├── src
 │   ├── backend      # Quarkus 3.40 · Java 25 · Maven · architettura esagonale (vedi src/backend/README.md)
 │   │   ├── pom.xml
 │   │   ├── Dockerfile           # immagine JVM del backend (build multi-stage)
-│   │   ├── docker-compose.dev-runtime.yml   # PostgreSQL, MongoDB, Kafka e Redpanda Console (http://localhost:8081)
 │   │   └── src/main, src/test
 │   └── frontend     # React · TypeScript · Vite · shadcn/ui (vedi src/frontend/README.md)
 │       └── Dockerfile           # build Node + nginx, configurazione runtime da variabili d'ambiente
@@ -19,7 +19,7 @@ Monorepo con backend e frontend dell'applicazione catalogo.
 ## Come avviare
 
 Tre modi, dal più leggero al più completo. In tutti, le dipendenze di runtime (PostgreSQL, MongoDB, Kafka e
-Redpanda Console) vengono da un'unica definizione: `src/backend/docker-compose.dev-runtime.yml`.
+Redpanda Console) vengono da un'unica definizione: `docker-compose.dev-runtime.yml`.
 
 | Scenario                                     | Container                           | Processi locali                  |
 |----------------------------------------------|-------------------------------------|----------------------------------|
@@ -35,7 +35,7 @@ Dalla root del repository:
 
 ```bash
 # dipendenze di runtime: --wait attende che i container siano healthy
-docker compose -f src/backend/docker-compose.dev-runtime.yml up -d --wait
+docker compose -f docker-compose.dev-runtime.yml up -d --wait
 
 # backend in dev mode (live reload) con il profilo che punta ai container del compose
 cd src/backend
@@ -56,7 +56,7 @@ container del compose finché non li rimuovi.
 
 ```bash
 mvn test                                                          # unit + repository + e2e (usano sempre Dev Services)
-docker compose -f src/backend/docker-compose.dev-runtime.yml down # dalla root: ferma e rimuove le dipendenze (e i dati)
+docker compose -f docker-compose.dev-runtime.yml down              # dalla root: ferma e rimuove le dipendenze (e i dati)
 ```
 
 ### 2. Sviluppo del frontend
@@ -65,7 +65,7 @@ Tre terminali, dalla root del repository:
 
 ```bash
 # terminale 1: dipendenze di runtime
-docker compose -f src/backend/docker-compose.dev-runtime.yml up -d --wait
+docker compose -f docker-compose.dev-runtime.yml up -d --wait
 
 # terminale 2: backend in dev mode su http://localhost:8080
 cd src/backend
@@ -110,7 +110,7 @@ docker compose down             # ferma e rimuove i container (e i dati)
 | MongoDB           | localhost:27017                                     |
 | Kafka             | localhost:9092 (dai container: `kafka:29092`)       |
 
-`docker-compose.yml` include `src/backend/docker-compose.dev-runtime.yml` e aggiunge i servizi `backend` e
+`docker-compose.yml` include `docker-compose.dev-runtime.yml` e aggiunge i servizi `backend` e
 `frontend`. I due file usano lo stesso nome di progetto (`catalog`), quindi condividono gli stessi container delle
 dipendenze: se le hai già avviate per lo scenario 1 o 2, vengono riusate.
 

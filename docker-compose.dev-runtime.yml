@@ -1,9 +1,10 @@
-# Dipendenze di runtime del backend (PostgreSQL, MongoDB, Kafka + Redpanda Console) con porte pubblicate sull'host.
-# Usi:
+# Dipendenze di runtime per lo sviluppo (PostgreSQL, MongoDB, Kafka + Redpanda Console) con porte pubblicate sull'host.
+#   docker compose -f docker-compose.dev-runtime.yml up -d --wait
+# poi, da src/backend:
 #   - sviluppo locale:  mvn quarkus:dev -Dquarkus.profile=dev-runtime  (al posto dei Dev Services)
 #   - profilo prod:     java -jar target/quarkus-app/quarkus-run.jar
 # Con il semplice `mvn quarkus:dev` e nei test non serve: Quarkus Dev Services avvia container propri.
-# E' incluso dal docker-compose.yml della root, che aggiunge il backend per lo stack completo.
+# E' incluso da docker-compose.yml, che aggiunge backend e frontend per lo stack completo.
 name: catalog
 
 services:
