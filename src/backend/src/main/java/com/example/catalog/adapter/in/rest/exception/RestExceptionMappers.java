@@ -6,6 +6,12 @@ import com.example.catalog.domain.exception.DuplicateSkuException;
 import com.example.catalog.domain.exception.DuplicateSupplierCodeException;
 import com.example.catalog.domain.exception.ProductNotFoundException;
 import com.example.catalog.domain.exception.SupplierNotFoundException;
+import com.example.catalog.domain.reservation.exception.DuplicateStockItemException;
+import com.example.catalog.domain.reservation.exception.ReservationNotFoundException;
+import com.example.catalog.domain.reservation.exception.StockItemNotFoundException;
+import com.example.catalog.domain.shared.ConcurrentUpdateException;
+import com.example.catalog.domain.shared.DomainException;
+import com.example.catalog.domain.shared.DomainRuleViolationException;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
 import org.jboss.resteasy.reactive.RestResponse;
@@ -20,6 +26,8 @@ import java.time.Instant;
  * dell'estensione quarkus-hibernate-validator.
  */
 public class RestExceptionMappers {
+
+    private static final int UNPROCESSABLE_CONTENT = 422;
 
     @ServerExceptionMapper
     public RestResponse<ErrorResponse> mapNotFound(ProductNotFoundException e, UriInfo uriInfo) {
@@ -46,6 +54,24 @@ public class RestExceptionMappers {
         return error(Response.Status.SERVICE_UNAVAILABLE, "INSIGHTS_TIMEOUT", e.getMessage(), uriInfo);
     }
 
+    // ------------------------------------------------------------- DDD + CQS
+
+    @ServerExceptionMapper({ReservationNotFoundException.class, StockItemNotFoundException.class})
+    public RestResponse<ErrorResponse> mapReservationNotFound(DomainException e, UriInfo uriInfo) {
+        return error(Response.Status.NOT_FOUND.getStatusCode(), e.getCode(), e.getMessage(), uriInfo);
+    }
+
+    @ServerExceptionMapper({DuplicateStockItemException.class, ConcurrentUpdateException.class})
+    public RestResponse<ErrorResponse> mapReservationConflict(DomainException e, UriInfo uriInfo) {
+        return error(Response.Status.CONFLICT.getStatusCode(), e.getCode(), e.getMessage(), uriInfo);
+    }
+
+    /** Request corretta ma contraria a una regola di dominio. */
+    @ServerExceptionMapper
+    public RestResponse<ErrorResponse> mapRuleViolation(DomainRuleViolationException e, UriInfo uriInfo) {
+        return error(UNPROCESSABLE_CONTENT, e.getCode(), e.getMessage(), uriInfo);
+    }
+
     @ServerExceptionMapper
     public RestResponse<ErrorResponse> mapIllegalArgument(IllegalArgumentException e, UriInfo uriInfo) {
         return error(Response.Status.BAD_REQUEST, "INVALID_ARGUMENT", e.getMessage(), uriInfo);
@@ -53,8 +79,12 @@ public class RestExceptionMappers {
 
     private static RestResponse<ErrorResponse> error(Response.Status status, String code,
                                                      String message, UriInfo uriInfo) {
+        return error(status.getStatusCode(), code, message, uriInfo);
+    }
+
+    private static RestResponse<ErrorResponse> error(int status, String code, String message, UriInfo uriInfo) {
         var body = new ErrorResponse(
-                status.getStatusCode(), code, message, "/" + uriInfo.getPath().replaceFirst("^/", ""), Instant.now());
-        return RestResponse.status(status, body);
+                status, code, message, "/" + uriInfo.getPath().replaceFirst("^/", ""), Instant.now());
+        return RestResponse.ResponseBuilder.<ErrorResponse>create(status, null).entity(body).build();
     }
 }

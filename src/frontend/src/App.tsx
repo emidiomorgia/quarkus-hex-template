@@ -12,6 +12,9 @@ const SuppliersPage = lazy(() =>
 const CategoryInsightsPage = lazy(() =>
   import('@/features/insights/category-insights-page').then((m) => ({ default: m.CategoryInsightsPage })),
 )
+const ReservationsPage = lazy(() =>
+  import('@/features/reservations/reservations-page').then((m) => ({ default: m.ReservationsPage })),
+)
 
 export default function App() {
   return (
@@ -27,6 +30,10 @@ export default function App() {
             <Route path="category-insights" element={<CategoryInsightsPage key={mode} mode={mode} />} />
           </Route>
         ))}
+        <Route path="ddd">
+          <Route index element={<Navigate to="reservations" replace />} />
+          <Route path="reservations" element={<ReservationsPage />} />
+        </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

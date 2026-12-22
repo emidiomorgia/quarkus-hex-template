@@ -4,13 +4,14 @@ React 19 · TypeScript · Vite · Tailwind CSS 4 · shadcn/ui (Radix) · TanStac
 React Hook Form + Zod · Vitest
 
 Interfaccia per gli use case del backend (`src/backend`), ciascuno nella versione **imperativa** (`/api/v1`) e
-**reattiva** (`/api/v1/reactive`):
+**reattiva** (`/api/v1/reactive`), più la sezione **DDD + CQS** (`/api/v1/ddd`):
 
 | Menù            | Pagina            | Cosa si può fare                                                                                  |
 |-----------------|-------------------|---------------------------------------------------------------------------------------------------|
 | CRUD PostgreSQL | Prodotti          | ricerca paginata con filtri (nome, categoria, prezzo min/max, stato) e ordinamento lato server; creazione (POST), modifica (PUT), attiva/disattiva (PATCH), eliminazione (DELETE) |
 | CRUD MongoDB    | Fornitori         | come sopra, con filtri per nome, paese, categoria fornita e stato                                  |
 | Multithreading  | Category insights | esecuzione di statistiche DB + simulazione Monte Carlo in parallelo, anche con N richieste contemporanee; tempi dei due task, speed-up e storico delle esecuzioni |
+| Domain event    | Prenotazioni (solo DDD + CQS) | CRUD delle prenotazioni e registrazione/rettifica delle giacenze; ogni modifica ricarica entrambe le tabelle, così si vede l'effetto del domain event sul secondo aggregato |
 
 Nelle pagine reattive di prodotti e fornitori il pulsante **Stream NDJSON** carica la lista da `GET …/stream`
 (`Multi` lato backend), mostrando gli elementi man mano che arrivano.
@@ -74,7 +75,7 @@ dipendenze.
 
 ```
 src
-├── App.tsx                      # route: /, /{imperative|reactive}/{products|suppliers|category-insights}
+├── App.tsx                      # route: /, /{imperative|reactive}/{products|suppliers|category-insights}, /ddd/reservations
 ├── main.tsx                     # provider: tema, TanStack Query, router, tooltip, toast
 ├── components
 │   ├── layout/                  # AppLayout, AppSidebar, AppHeader (toolbar), BackendStatus, ThemeToggle
@@ -85,6 +86,7 @@ src
 │   ├── products/                # pagina, colonne, form e schema Zod dei prodotti
 │   ├── suppliers/               # idem per i fornitori
 │   ├── insights/                # pagina category insights, risultato, storico
+│   ├── reservations/            # prenotazioni e giacenze (DDD + CQS)
 │   └── home/                    # panoramica
 ├── lib
 │   ├── api/                     # client HTTP, tipi delle API, risorse per modalità, parser NDJSON
@@ -94,4 +96,5 @@ src
 ```
 
 Gli errori del backend sono riportati sul campo del form quando possibile: violazioni Bean Validation (400) sul
-campo corrispondente, SKU o codice duplicato (409) sul campo chiave.
+campo corrispondente, SKU o codice duplicato (409) sul campo chiave. Le regole di dominio violate (422) compaiono come
+errore del form.

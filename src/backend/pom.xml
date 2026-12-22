@@ -7,7 +7,7 @@
     <groupId>com.example</groupId>
     <artifactId>catalog-hex-basic</artifactId>
     <version>1.0.0-SNAPSHOT</version>
-    <name>Catalog - Hexagonal Architecture (livello 1: no DDD, no CQS)</name>
+    <name>Catalog - Hexagonal Architecture (livello 1, con sezione DDD + CQS)</name>
 
     <properties>
         <maven.compiler.release>25</maven.compiler.release>

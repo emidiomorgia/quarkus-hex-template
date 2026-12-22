@@ -9,6 +9,7 @@ import { navGroups } from '@/lib/navigation'
 const modeNotes = {
   imperative: 'Endpoint bloccanti su worker thread: JDBC, Hibernate ORM, driver MongoDB sincrono, CompletableFuture.',
   reactive: 'Endpoint non bloccanti sull’event loop: Hibernate Reactive, MongoDB reattivo, Mutiny Uni/Multi.',
+  ddd: 'Command e query su un bus in memoria asincrono (eventi CDI), domain service, domain event in transazione e integration event su Kafka.',
 } as const
 
 export function HomePage() {
@@ -16,7 +17,7 @@ export function HomePage() {
     <div className="space-y-8">
       <PageHeader
         title="Panoramica"
-        description="Frontend del catalogo: ogni sezione esercita uno use case del backend Quarkus, nella versione imperativa e in quella reattiva."
+        description="Frontend del catalogo: ogni sezione esercita uno use case del backend Quarkus: versione imperativa, versione reattiva ed esempio DDD + CQS."
       />
 
       {navGroups.map((group) => (

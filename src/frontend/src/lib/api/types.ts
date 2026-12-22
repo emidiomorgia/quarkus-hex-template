@@ -1,15 +1,19 @@
-/** Le due implementazioni del backend: bloccante (`/api/v1`) e reattiva (`/api/v1/reactive`). */
-export type Mode = 'imperative' | 'reactive'
+/**
+ * Sezioni del backend: bloccante (`/api/v1`), reattiva (`/api/v1/reactive`) e DDD + CQS (`/api/v1/ddd`).
+ */
+export type Mode = 'imperative' | 'reactive' | 'ddd'
 
-export const MODES: Mode[] = ['imperative', 'reactive']
+/** Le due sezioni che implementano gli stessi use case; quella DDD ha pagine proprie. */
+export const MODES: Array<Exclude<Mode, 'ddd'>> = ['imperative', 'reactive']
 
 export const modeLabels: Record<Mode, string> = {
   imperative: 'Imperativo',
   reactive: 'Reattivo',
+  ddd: 'DDD + CQS',
 }
 
 export function apiPrefix(mode: Mode): string {
-  return mode === 'reactive' ? '/api/v1/reactive' : '/api/v1'
+  return mode === 'imperative' ? '/api/v1' : `/api/v1/${mode}`
 }
 
 export type SortDirection = 'asc' | 'desc'
@@ -105,3 +109,38 @@ export interface CategoryInsights {
     totalMillis: number
   }
 }
+
+// --------------------------------------------------------------- Prenotazioni e giacenze (DDD + CQS)
+
+export interface Reservation {
+  id: string
+  sku: string
+  productName: string
+  customerCode: string
+  quantity: number
+  note: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+/** SKU e cliente si inviano solo in creazione: dopo sono immutabili. */
+export type ReservationInput = Pick<Reservation, 'sku' | 'customerCode' | 'quantity' | 'note'>
+
+export type ReservationSort = 'createdAt' | 'sku' | 'customerCode' | 'quantity'
+
+export interface ReservationFilters {
+  sku?: string
+  customerCode?: string
+}
+
+export interface StockItem {
+  sku: string
+  productName: string
+  onHand: number
+  allocated: number
+  available: number
+  createdAt: string
+  updatedAt: string
+}
+
+export type StockItemInput = Pick<StockItem, 'sku' | 'productName' | 'onHand'>

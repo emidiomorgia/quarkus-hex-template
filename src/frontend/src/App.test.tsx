@@ -13,7 +13,7 @@ function backend() {
 }
 
 describe('App', () => {
-  it('mostra nel menù laterale le tre funzionalità per ciascuna modalità', () => {
+  it('mostra nel menù laterale le funzionalità di ogni sezione', () => {
     backend()
     renderWithProviders(<App />)
 
@@ -24,11 +24,13 @@ describe('App', () => {
       '/reactive/products',
       '/reactive/suppliers',
       '/reactive/category-insights',
+      '/ddd/reservations',
     ]) {
       expect(document.querySelector(`a[href="${path}"]`)).not.toBeNull()
     }
     expect(screen.getByText('Imperativo', { selector: '[data-sidebar="group-label"]' })).toBeInTheDocument()
     expect(screen.getByText('Reattivo', { selector: '[data-sidebar="group-label"]' })).toBeInTheDocument()
+    expect(screen.getByText('DDD + CQS', { selector: '[data-sidebar="group-label"]' })).toBeInTheDocument()
   })
 
   it('naviga alla sezione scelta e aggiorna il breadcrumb', async () => {

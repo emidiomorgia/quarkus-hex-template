@@ -1,4 +1,4 @@
-# catalog-hex-basic — Livello 1: Hexagonal Architecture (no DDD, no CQS)
+# catalog-hex-basic — Hexagonal Architecture: livello 1 e sezione DDD + CQS
 
 Quarkus 3.40 LTS · Java 25 · Maven · PostgreSQL · Flyway · MongoDB · Kafka · Hibernate Reactive · Mutiny · OpenAPI · SmallRye Health · MapStruct · Lombok
 
@@ -21,6 +21,10 @@ Ogni scenario esiste in due versioni, su controller dedicati: **bloccante** (`/a
 worker thread) e **reattiva** (`/api/v1/reactive/...`, Hibernate Reactive, MongoDB reattivo, `Uni`/`Multi`, event
 loop). Le due versioni condividono dominio, command/query/result, request/response, mapper e dati (stessa tabella,
 stessa collection); cambiano solo port, service e adapter (vedi [Stack reattivo](#stack-reattivo)).
+
+La sezione **DDD + CQS** (`/api/v1/ddd/...`, prenotazioni e giacenze) mostra il livello successivo: aggregati con
+comportamento, domain service, command/query bus asincrono e domain event nella stessa transazione (vedi
+[DDD + CQS](#ddd--cqs-prenotazioni-e-giacenze)). Gli altri esempi restano volutamente al livello 1.
 
 Product scambia anche **integration event** con altri microservizi via Kafka: un consumer crea prodotti a partire
 dall'evento `ProductImported` e ogni creazione di prodotto pubblica `ProductCreated` (vedi [Messaggistica Kafka](#messaggistica-kafka)).
@@ -93,6 +97,10 @@ src/main/java/com/example/catalog
 │           ├── document/SupplierDocument.java    # documento della collection "supplier"
 │           ├── repository/SupplierPanacheRepository.java
 │           └── mapper/SupplierDocumentMapper.java # SupplierDocument <-> Supplier, ObjectId <-> String
+├── domain/shared, domain/reservation             # DDD: AggregateRoot, aggregati, eventi, policy, repository
+├── application/cqs, application/reservation      # DDD: contratti dei bus; command, query, view, handler
+├── adapter/out/bus/cdi                           # DDD: command/query bus sugli eventi CDI asincroni
+├── adapter/**/reservation                        # DDD: REST, JPA e Kafka della sezione
 └── config                                        # OpenAPI definition, Clock producer, ExecutorProducer
 ```
 
@@ -186,6 +194,65 @@ Garanzie e limiti:
 - Anche i prodotti creati dal consumer pubblicano `ProductCreated`: per gli altri servizi una creazione è una creazione,
   qualunque sia l'origine.
 
+## DDD + CQS: prenotazioni e giacenze
+
+Due aggregati: `StockReservation` (un cliente prenota una quantità di uno SKU) e `StockItem` (giacenza fisica e
+quantità impegnata). Ogni command modifica direttamente un solo aggregato; il secondo reagisce al domain event.
+
+```
+POST /api/v1/ddd/reservations ─► StockReservationResource ─► CommandBus                    ┐
+  ─ fireAsync(PlaceReservationCommand) ─► ReservationCommandHandler                        │
+        StockReservation.place ─► ReservationPolicy (domain service)                       │ una sola
+        StockReservationRepository.save ─► domain event ReservationPlaced                  │ transazione
+  ─ fireAsync(ReservationPlaced) ─► ReservationDomainEventHandler                          │ JTA
+        StockItem.allocate ─► StockItemRepository.save ─► ReservationIntegrationEventPublisher
+  ─ commit                                                                                 ┘
+  ─ dopo il commit: Kafka catalog.stock-reservation.v1; GetReservationQuery ─► risposta 201
+```
+
+| Elemento | Dove | Ruolo |
+|---|---|---|
+| Aggregati | `domain/reservation` | stato privato, nessun setter, invarianti nei metodi (`0 ≤ allocated ≤ onHand`) |
+| `ReservationPolicy` | `domain/reservation` | domain service: un cliente prenota al massimo il 50% della giacenza fisica di uno SKU. Servono `StockItem` e la somma delle *altre* prenotazioni, quindi l'aggregato in memoria non basta |
+| Command e query | `application/reservation` | un command restituisce al più un id; la risposta HTTP viene da una query successiva |
+| Handler | `application/reservation/handler` | l'application service: metodi `@ObservesAsync`, uno per messaggio |
+| Bus | `adapter/out/bus/cdi` | `Event.fireAsync`; la risposta viaggia nel messaggio, perché un evento CDI non restituisce valori |
+
+**Eventi asincroni nella stessa transazione.** Di norma un observer `@ObservesAsync` gira su un altro thread senza la
+transazione del chiamante. Qui la condivide per due motivi:
+
+- `fireAsync` usa il `ManagedExecutor` di Quarkus, che propaga la transazione JTA al thread dell'observer;
+- `CdiCommandBus.dispatch` è `@Transactional` e restituisce un `CompletionStage`: Quarkus fa commit o rollback solo
+  quando lo stage si completa.
+
+Command ed eventi sono consegnati in sequenza, mai in parallelo, perché condividono la sessione Hibernate, che non è
+thread-safe. Il repository passa gli eventi dell'aggregato a una coda `@TransactionScoped`, che il bus svuota prima
+del commit.
+
+Garanzie e limiti:
+
+- **Tutto o niente**: se `StockItem` non ha merce sufficiente, l'eccezione nel secondo handler annulla anche la
+  prenotazione e nessun messaggio parte.
+- **Concorrenza**: la policy legge prima `StockItem`, poi la somma. Se un'altra richiesta conferma nel frattempo, il
+  lock ottimistico (`@Version`) fa fallire il salvataggio: 409 `CONCURRENT_UPDATE`, il client può riprovare.
+- **Prezzo della transazione unica**: le prenotazioni dello stesso SKU competono sulla stessa riga. Con molta
+  concorrenza conviene la consistenza eventuale tra i due aggregati.
+- **Kafka senza outbox**: l'invio avviene dopo il commit; se il broker è giù in quel momento, l'evento si perde.
+- **Bus in memoria**: nessun retry e nessuna persistenza dei messaggi.
+- **Solo versione bloccante**: l'esempio si basa su JTA e JDBC. Il resource è `@Blocking` perché una transazione JTA non
+  può iniziare sull'event loop.
+
+Integration event (chiave = id prenotazione), con `eventType` `StockReservationConfirmed`, `StockReservationChanged` o
+`StockReservationCancelled`. Una modifica della sola nota non genera eventi. In `StockReservationCancelled`, `quantity` è
+la quantità liberata.
+
+```json
+{ "eventId": "…", "eventType": "StockReservationConfirmed", "occurredAt": "2026-12-19T10:00:00Z",
+  "data": { "reservationId": "…", "sku": "SKU-1", "customerCode": "CUST-1", "quantity": 10, "available": 90 } }
+```
+
+La quota si configura con `catalog.reservations.max-customer-share` (default `0.5`).
+
 ## Concorrenza: Category insights
 
 `GET /api/v1/category-insights/{category}?simulations=1000000` restituisce statistiche dei prodotti della categoria
@@ -208,8 +275,8 @@ Scelte:
   - `db-executor`: il `ManagedExecutor` di Quarkus (worker pool gestito, propagazione del contesto).
   - `cpu-executor`: pool fisso di platform thread, uno per core (`cpu-worker-N`). Un calcolo lungo non sottrae thread
     alle richieste HTTP né alle query. I virtual thread non servono per il CPU bound: non si sospendono mai su I/O.
-- **Transazione per thread**: la transazione JTA è legata al thread e non attraversa gli executor, quindi il service
-  non è `@Transactional`; l'adapter di persistenza è `@Transactional` e apre una transazione breve (con la sua sessione
+- **Transazione per task**: il service non è `@Transactional`. Il `ManagedExecutor` propagherebbe la transazione JTA
+  al task, ma qui serve solo alla query, non al calcolo; l'adapter di persistenza è `@Transactional` e apre una transazione breve (con la sua sessione
   Hibernate) sul thread del `db-executor`.
 - **Errori**: l'eccezione di un task arriva al chiamante così com'è (es. errore del database → 500); oltre
   `catalog.insights.timeout` (default `10s`) si ottiene `InsightsTimeoutException` → **503 `INSIGHTS_TIMEOUT`**.
@@ -286,6 +353,14 @@ Punti da sapere:
 | *      | /api/v1/reactive/suppliers, /api/v1/reactive/suppliers/{id} | stessi verbi ed esiti di /api/v1/suppliers |
 | GET    | /api/v1/reactive/suppliers/stream?… (NDJSON)  | 200 / 400                      |
 | GET    | /api/v1/reactive/category-insights/{category}?simulations= | 200 / 400 / 503 |
+| GET    | /api/v1/ddd/reservations?sku=&customerCode=&page=&size=&sort=&direction= | 200 / 400 |
+| GET    | /api/v1/ddd/reservations/{id} | 200 / 404                     |
+| POST   | /api/v1/ddd/reservations     | 201 + Location / 400 / 404 / 409 / 422 |
+| PUT, PATCH | /api/v1/ddd/reservations/{id} | 200 / 400 / 404 / 409 / 422 |
+| DELETE | /api/v1/ddd/reservations/{id} | 204 / 404 / 409               |
+| GET    | /api/v1/ddd/stock-items?sku=&page=&size= | 200 / 400          |
+| POST   | /api/v1/ddd/stock-items      | 201 / 400 / 409                |
+| PATCH  | /api/v1/ddd/stock-items/{sku} | 200 / 400 / 404 / 409 / 422   |
 | GET    | /q/health, /q/health/live, /q/health/ready, /q/health/started | |
 | GET    | /q/openapi, /q/swagger-ui    |                                |
 
@@ -354,6 +429,16 @@ Category insights:
 | Adapter, unit (Mockito)  | `jpa/CategoryStatisticsPersistenceAdapterUnitTest`: HQL, parametro, conversione degli aggregati |
 | Adapter, integrazione    | `jpa/CategoryStatisticsPersistenceAdapterTest` (PostgreSQL reale)    |
 | E2E HTTP                 | `e2e/CategoryInsightsResourceE2ETest`                                |
+
+DDD + CQS:
+
+| Livello                  | Test                                                                 |
+|--------------------------|----------------------------------------------------------------------|
+| Dominio                  | `domain/reservation/StockItemTest`, `StockReservationTest` (con `ReservationPolicy`) |
+| Handler                  | `application/reservation/ReservationHandlersTest` (senza bus, fake in memoria) |
+| Bus                      | `adapter/out/bus/cdi/CdiCommandBusTest`: thread diversi, stessa transazione, un solo commit, rollback |
+| Adapter, unit            | `KafkaReservationIntegrationEventPublisherUnitTest`, `ReservationRestMapperTest` |
+| E2E                      | `ReservationResourceE2ETest` (CRUD, regole, rollback dei due aggregati, richieste concorrenti), `ReservationKafkaE2ETest` |
 
 Messaggistica (solo Product):
 

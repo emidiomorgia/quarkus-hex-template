@@ -10,6 +10,12 @@ import {
   type ProductFilters,
   type ProductInput,
   type ProductSort,
+  type Reservation,
+  type ReservationFilters,
+  type ReservationInput,
+  type ReservationSort,
+  type StockItem,
+  type StockItemInput,
   type Supplier,
   type SupplierFilters,
   type SupplierInput,
@@ -66,6 +72,28 @@ export const productApi = (mode: Mode): ProductApi =>
 
 export const supplierApi = (mode: Mode): SupplierApi =>
   crudApi<Supplier, string, SupplierInput, SupplierFilters, SupplierSort>(mode, 'suppliers')
+
+export type ReservationApi = CrudApi<Reservation, string, ReservationInput, ReservationFilters, ReservationSort>
+
+export const reservationApi: ReservationApi = {
+  ...crudApi<Reservation, string, ReservationInput, ReservationFilters, ReservationSort>('ddd', 'reservations'),
+  // PUT accetta solo i campi modificabili: SKU e cliente non cambiano dopo la creazione
+  replace: (id, { quantity, note }) =>
+    request<Reservation>(`${apiPrefix('ddd')}/reservations/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: { quantity, note },
+    }),
+}
+
+const stockItemsPath = `${apiPrefix('ddd')}/stock-items`
+
+export const stockItemApi = {
+  search: (params: { page: number; size: number }, signal?: AbortSignal) =>
+    request<PagedResponse<StockItem>>(stockItemsPath, { params, signal }),
+  register: (input: StockItemInput) => request<StockItem>(stockItemsPath, { method: 'POST', body: input }),
+  adjust: (sku: string, onHand: number) =>
+    request<StockItem>(`${stockItemsPath}/${encodeURIComponent(sku)}`, { method: 'PATCH', body: { onHand } }),
+}
 
 export function getCategoryInsights(
   mode: Mode,

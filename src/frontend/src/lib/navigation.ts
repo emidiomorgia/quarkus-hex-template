@@ -1,7 +1,7 @@
-import { Cpu, Database, Leaf, type LucideIcon } from 'lucide-react'
+import { Cpu, Database, Leaf, PackageCheck, type LucideIcon } from 'lucide-react'
 import { modeLabels, MODES, type Mode } from '@/lib/api/types'
 
-export type UseCase = 'products' | 'suppliers' | 'category-insights'
+export type UseCase = 'products' | 'suppliers' | 'category-insights' | 'reservations'
 
 export interface NavItem {
   mode: Mode
@@ -46,11 +46,24 @@ const useCases: Array<Omit<NavItem, 'mode' | 'path'>> = [
   },
 ]
 
-export const navGroups: NavGroup[] = MODES.map((mode) => ({
+const dddUseCases: Array<Omit<NavItem, 'mode' | 'path'>> = [
+  {
+    useCase: 'reservations',
+    title: 'Domain event',
+    entity: 'Prenotazioni',
+    description:
+      'Prenotazioni e giacenze: due aggregati aggiornati nella stessa transazione tramite command bus e domain event.',
+    icon: PackageCheck,
+  },
+]
+
+const toGroup = (mode: Mode, items: Array<Omit<NavItem, 'mode' | 'path'>>): NavGroup => ({
   mode,
   label: modeLabels[mode],
-  items: useCases.map((item) => ({ ...item, mode, path: `/${mode}/${item.useCase}` })),
-}))
+  items: items.map((item) => ({ ...item, mode, path: `/${mode}/${item.useCase}` })),
+})
+
+export const navGroups: NavGroup[] = [...MODES.map((mode) => toGroup(mode, useCases)), toGroup('ddd', dddUseCases)]
 
 export const navItems: NavItem[] = navGroups.flatMap((group) => group.items)
 

@@ -17,6 +17,8 @@ interface UseCrudListOptions<T, TId, TInput, TFilters, TSort extends string> {
   describe: (item: T) => string
   /** Scarta i valori che il backend rifiuterebbe con 400 mentre l'utente sta ancora scrivendo. */
   normalizeFilters?: (filters: TFilters) => TFilters
+  /** Altre risorse che il backend modifica insieme a questa: le loro query si ricaricano dopo ogni mutation. */
+  relatedResources?: string[]
 }
 
 /**
@@ -31,6 +33,7 @@ export function useCrudList<T, TId, TInput, TFilters, TSort extends string>({
   initialSort,
   describe,
   normalizeFilters = (filters) => filters,
+  relatedResources = [],
 }: UseCrudListOptions<T, TId, TInput, TFilters, TSort>) {
   const queryClient = useQueryClient()
   const [filters, setFilters] = useState<TFilters>(initialFilters)
@@ -57,7 +60,12 @@ export function useCrudList<T, TId, TInput, TFilters, TSort extends string>({
     placeholderData: keepPreviousData,
   })
 
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: listKey })
+  const invalidate = () =>
+    Promise.all(
+      [listKey, ...relatedResources.map((name) => [name, mode])].map((queryKey) =>
+        queryClient.invalidateQueries({ queryKey }),
+      ),
+    )
 
   const create = useMutation({
     mutationFn: (input: TInput) => api.create(input),

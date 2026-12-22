@@ -71,6 +71,10 @@ class HealthAndOpenApiE2ETest {
                 .body("paths", org.hamcrest.Matchers.hasKey("/api/v1/reactive/suppliers"))
                 .body("paths", org.hamcrest.Matchers.hasKey("/api/v1/reactive/suppliers/stream"))
                 .body("paths", org.hamcrest.Matchers.hasKey("/api/v1/reactive/suppliers/{id}"))
-                .body("paths", org.hamcrest.Matchers.hasKey("/api/v1/reactive/category-insights/{category}"));
+                .body("paths", org.hamcrest.Matchers.hasKey("/api/v1/reactive/category-insights/{category}"))
+                .body("paths", org.hamcrest.Matchers.hasKey("/api/v1/ddd/reservations"))
+                .body("paths", org.hamcrest.Matchers.hasKey("/api/v1/ddd/reservations/{id}"))
+                .body("paths", org.hamcrest.Matchers.hasKey("/api/v1/ddd/stock-items"))
+                .body("paths", org.hamcrest.Matchers.hasKey("/api/v1/ddd/stock-items/{sku}"));
     }
 }
